@@ -42,7 +42,7 @@ pub fn verify_narration(expected_text: &str, output_transcript: &str) -> Narrati
     let expected_words: Vec<&str> = clean_expected.split_whitespace().collect();
     let transcript_words: Vec<&str> = clean_transcript.split_whitespace().collect();
 
-    // Check critical negations: if expected had 'not', 'nahi', 'nahin', 'नहीं' and transcript lost it, immediate reject!
+    // A high overlap score can hide a missing or misplaced negation.
     const NEGATIONS: &[&str] = &[
         "not",
         "no",
@@ -54,31 +54,34 @@ pub fn verify_narration(expected_text: &str, output_transcript: &str) -> Narrati
         "मत",
         "ना",
     ];
-    for &neg in NEGATIONS {
-        let in_expected = expected_words.contains(&neg);
-        let in_transcript = transcript_words.contains(&neg);
-        if in_expected != in_transcript {
-            return NarrationOutcome::Rejected;
-        }
+    fn negations<'a>(words: &'a [&str]) -> impl Iterator<Item = (usize, &'a str)> {
+        words
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, word)| NEGATIONS.contains(word))
+    }
+    if negations(&expected_words).ne(negations(&transcript_words)) {
+        return NarrationOutcome::Rejected;
     }
 
-    // If word counts differ significantly (more than 20% divergence or added conversational prefix), reject
+    // Reject substantial length changes before comparing individual words.
     let diff = (expected_words.len() as isize - transcript_words.len() as isize).abs();
     if diff > 3 && diff as f32 / expected_words.len() as f32 > 0.25 {
         return NarrationOutcome::Rejected;
     }
 
     // Check if transcript starts with common AI conversational filler
-    let filler_prefixes = [
-        "sure",
-        "okay",
-        "here",
-        "reading",
-        "the user said",
-        "message",
+    const FILLER_PREFIXES: &[&[&str]] = &[
+        &["sure"],
+        &["okay"],
+        &["here"],
+        &["reading"],
+        &["the", "user", "said"],
+        &["message"],
     ];
-    if let Some(&first) = transcript_words.first() {
-        if filler_prefixes.contains(&first) && !expected_words.starts_with(&[first]) {
+    for prefix in FILLER_PREFIXES {
+        if transcript_words.starts_with(prefix) && !expected_words.starts_with(prefix) {
             return NarrationOutcome::Rejected;
         }
     }
@@ -186,6 +189,36 @@ mod tests {
         assert_eq!(
             verify_narration("मैं नहीं आ रहा हूँ", "मैं आ रहा हूँ"),
             NarrationOutcome::Rejected
+        );
+    }
+
+    #[test]
+    fn repeated_or_moved_negations_cannot_pass_on_word_overlap() {
+        let expected = "Do not open the door and do not move the boxes until we hear from the team in the morning.";
+        let missing = expected.replace("not move", "move");
+        let moved = expected
+            .replace("not move", "move")
+            .replace("we hear", "we not hear");
+        for (source, speech) in [
+            (expected, missing.as_str()),
+            (&missing, expected),
+            (expected, &moved),
+        ] {
+            assert_eq!(verify_narration(source, speech), NarrationOutcome::Rejected);
+        }
+    }
+
+    #[test]
+    fn reject_added_attribution_but_allow_requested_words() {
+        let message = "Please pass along my message when you get home today. ".repeat(6);
+        let attributed = format!("The user said: {message}");
+        assert_eq!(
+            verify_narration(&message, &attributed),
+            NarrationOutcome::Rejected
+        );
+        assert_eq!(
+            verify_narration(&attributed, &attributed.replacen("today", "tonight", 1)),
+            NarrationOutcome::Accepted
         );
     }
 
