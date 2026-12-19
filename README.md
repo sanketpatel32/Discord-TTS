@@ -37,7 +37,7 @@
 ## Quick Start (Developer Setup)
 
 ### 1. Prerequisites
-- Rust 1.85+ stable toolchain
+- Stable Rust with rustfmt and Clippy. The Docker builder uses Rust 1.100.1. The locked dependencies no longer build with Rust 1.85.
 - OpenSSL / OS crypto libraries
 - Discord Bot Token with **Message Content Intent** enabled
 - OpenAI API Key
